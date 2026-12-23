@@ -1175,7 +1175,7 @@ class SteamClientActivity : ComponentActivity() {
             setAxisValue(android.view.MotionEvent.AXIS_HSCROLL, hscroll)
         })
         return android.view.MotionEvent.obtain(t, t, action, 1, props, coords, 0, buttonState, 1f, 1f, 0, 0,
-            android.view.InputDevice.SOURCE_MOUSE, 0, 0)
+            android.view.InputDevice.SOURCE_MOUSE, 0)
     }
 
     // ---- Steam's local pages -------------------------------------------------------------------
