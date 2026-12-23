@@ -1048,6 +1048,18 @@ class SteamClientActivity : ComponentActivity() {
     }
 
     private fun attachMenu() {
+        // Build the callbacks outside setContent: Kotlin 2.0.21 miscompiles a nested lambda
+        // referencing this@SteamClientActivity inside a composable lambda.
+        val onTouchControls: (Boolean) -> Unit = { on ->
+            touchControls.value = on
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+                .edit().putBoolean("steam_client_touch_controls", on).apply()
+            updatePad()
+        }
+        val onMinimize: () -> Unit = {
+            startActivity(Intent(this, com.winhub.hernandez.MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        }
         val v = androidx.compose.ui.platform.ComposeView(this).apply {
             visibility = View.GONE
             isFocusable = true
@@ -1056,18 +1068,10 @@ class SteamClientActivity : ComponentActivity() {
         v.setContent {
             if (menuVisible.value) SteamClientMenu(
                 touchControls = touchControls.value,
-                onTouchControls = { on ->
-                    touchControls.value = on
-                    androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
-                        .edit().putBoolean("steam_client_touch_controls", on).apply()
-                    updatePad()
-                },
+                onTouchControls = onTouchControls,
                 onSteamMenu = { sendSys(0) },
                 onQuickAccess = { sendSys(1) },
-                onMinimize = {
-                    startActivity(Intent(this@SteamClientActivity, com.winhub.hernandez.MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-                },
+                onMinimize = onMinimize,
                 onExit = { bubbleActions.exitSteam() },
                 onDismiss = { hideMenu() },
             )
