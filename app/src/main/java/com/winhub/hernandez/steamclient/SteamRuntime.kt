@@ -154,18 +154,26 @@ object SteamRuntime {
     /** What the last start put in the client's library (see [SteamLibrarySync]). */
     @Volatile var library: SteamLibrarySync.Result? = null
 
-    fun start(context: Context, port: Int, log: (String) -> Unit = {}): Process {
+    fun start(
+        context: Context,
+        port: Int,
+        resolution: String = "1280x800",
+        offline: Boolean = false,
+        log: (String) -> Unit = {},
+    ): Process {
         stopAll()
         val root = guestRoot(context)
         val lib = SteamLibrarySync.sync(context, root, log)
         library = lib
         val runtimeDir = File(context.cacheDir, "steamclient-rt").apply { mkdirs() }
+        val safeRes = if (Regex("^\\d{3,4}x\\d{3,4}$").matches(resolution)) resolution else "1280x800"
         val guest = listOf(
             "/usr/bin/env", "-i",
             "HOME=/root", "USER=root", "LOGNAME=root", "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", "TERM=dumb",
             "XDG_DATA_HOME=/root/.local/share", "TMPDIR=/tmp",
             "BL_LIBRARY_SPACE=" + com.winhub.hernandez.linux.LinuxSteamLibrary.GUEST_ROOT_SD,
             "BLSTEAM_PORT=$port", "BLSTEAM_LOG=/root/steamclient-bridge.log", "BLSTEAM_CRASHLOG=1",
+            "BLSTEAM_RES=$safeRes", "BLSTEAM_OFFLINE=" + (if (offline) "1" else "0"),
             "/bin/bash", "/usr/local/bin/winhub-steamclient",
         )
         val host = File(root, HOST)

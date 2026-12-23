@@ -196,6 +196,8 @@ import com.winhub.hernandez.container.ContainerManager
 import com.winhub.hernandez.container.Shortcut
 import com.winhub.hernandez.core.GameIdentifier
 import com.winhub.hernandez.store.SaveManagerScreen
+import com.winhub.hernandez.store.SteamDatabase
+import com.winhub.hernandez.store.SteamLibraryArt
 import com.winhub.hernandez.store.SteamPrefs
 import com.winhub.hernandez.store.UbisoftPendingLaunch
 import com.winhub.hernandez.store.deckTileFocus
@@ -247,6 +249,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import com.winhub.hernandez.ui.ControllerFocusIndication
 import com.winhub.hernandez.store.SocialHubActivity
 import com.winhub.hernandez.container.GameDetails
@@ -755,6 +759,83 @@ internal fun decodeCover(context: Context, asset: String): Bitmap? = runCatching
     context.assets.open(asset).use { BitmapFactory.decodeStream(it, null, opts) }
 }.getOrNull()
 
+/** Decode a cover file at capsule size, so the wall stays light on RAM. */
+private fun decodeCoverFile(file: File, targetW: Int = 320): Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / sample > targetW) sample *= 2
+    BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+}.getOrNull()
+
+private fun downloadCoverFile(appId: Int, out: File): Bitmap? {
+    val url = runCatching { SteamLibraryArt.libraryCapsule(appId) }.getOrNull()?.takeIf { it.isNotBlank() }
+        ?: "https://shared.steamstatic.com/store_item_assets/steam/apps/$appId/library_600x900.jpg"
+    return runCatching {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 4000
+            readTimeout = 6000
+            instanceFollowRedirects = true
+        }
+        try {
+            if (conn.responseCode !in 200..299) return@runCatching null
+            conn.inputStream.use { ins -> out.outputStream().use { ins.copyTo(it) } }
+            if (out.length() <= 5000) { out.delete(); return@runCatching null }
+            decodeCoverFile(out)
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
+}
+
+/**
+ * The Home wall's covers: the games installed in WinHub (their stored covers) plus Steam's
+ * installed games (the app's library database and the client's own appmanifests). Blocking:
+ * call off the main thread.
+ */
+private fun loadInstalledWallCovers(context: Context, hub: List<HubEntry>): List<DeckCover> {
+    val out = ArrayList<DeckCover>()
+    val seen = HashSet<String>()
+    for (e in hub) {
+        val bmp = e.bitmap ?: continue
+        if (seen.add(e.title)) out.add(DeckCover(e.title, hueOf(e.title), bmp))
+    }
+    val installed = LinkedHashMap<Int, String>()
+    runCatching { SteamDatabase.getInstance(context).getInstalledGames() }.getOrNull()?.forEach { g ->
+        if (g.appId > 0 && g.name.isNotBlank()) installed[g.appId] = g.name
+    }
+    val manifestDir = File(context.filesDir, "steamfs/root/.local/share/Steam/steamapps")
+    if (manifestDir.isDirectory) {
+        manifestDir.listFiles { f -> f.isFile && f.name.startsWith("appmanifest_") && f.name.endsWith(".acf") }
+            ?.forEach { f ->
+                val txt = runCatching { f.readText() }.getOrNull() ?: return@forEach
+                val id = Regex("\"appid\"\\s+\"(\\d+)\"").find(txt)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return@forEach
+                val name = Regex("\"name\"\\s+\"([^\"]+)\"").find(txt)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                if (id > 0 && name.isNotEmpty() && !installed.containsKey(id)) installed[id] = name
+            }
+    }
+    if (installed.isEmpty()) return out
+    runCatching { SteamLibraryArt.init(context) }
+    val coverDir = File(context.filesDir, "hub_covers").apply { mkdirs() }
+    val steamArt = File(context.filesDir, "steamfs/root/.local/share/Steam/appcache/librarycache")
+    var downloads = 0
+    for ((appId, name) in installed) {
+        if (out.size >= 48) break
+        if (!seen.add(name)) continue
+        val target = File(coverDir, "$appId.jpg")
+        val cached = target.takeIf { it.isFile && it.length() > 5000 }
+            ?: File(steamArt, "${appId}_library_600x900.jpg").takeIf { it.isFile && it.length() > 5000 }
+        var art = cached?.let { decodeCoverFile(it) }
+        if (art == null && downloads < 20) {
+            downloads++
+            art = downloadCoverFile(appId, target)
+        }
+        out.add(DeckCover(name, hueOf(name), art))
+    }
+    return out
+}
+
 /** Home: the cover wall behind a bottom-anchored 3D carousel — WinHub wordmark, Add Games. */
 @Composable
 private fun DeckHome(
@@ -869,19 +950,21 @@ private fun DeckHome(
     }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            covers = featuredCovers.map { (name, asset) ->
-                DeckCover(name, hueOf(name), decodeCover(context, asset))
-            }
-            val lastPlayed = context.getSharedPreferences("hub_prefs", Context.MODE_PRIVATE)
-                .getString("last_played", null)
-            // The game you last played leads the row, so Home opens on "continue".
-            entries = HubGamesStore.load(context).map { g ->
+        val lastPlayed = context.getSharedPreferences("hub_prefs", Context.MODE_PRIVATE)
+            .getString("last_played", null)
+        // The game you last played leads the row, so Home opens on "continue".
+        val loaded = withContext(Dispatchers.IO) {
+            HubGamesStore.load(context).map { g ->
                 HubEntry(g.name, g.coverPath?.let { BitmapFactory.decodeFile(it) }, g)
             }.sortedByDescending { it.game?.shortcutPath == lastPlayed }
-            selected = 0
-            containers = ContainerManager(context).also { it.reloadContainers() }.getContainers().toList()
         }
+        entries = loaded
+        selected = 0
+        containers = withContext(Dispatchers.IO) {
+            ContainerManager(context).also { it.reloadContainers() }.getContainers().toList()
+        }
+        // The wall is real installed-game art (WinHub entries and Steam's installed games), not presets.
+        covers = withContext(Dispatchers.IO) { loadInstalledWallCovers(context, loaded) }
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -1033,7 +1116,8 @@ private fun DeckHome(
         val refreshed = HubGamesStore.load(context).map { g ->
             HubEntry(g.name, g.coverPath?.let { BitmapFactory.decodeFile(it) }, g)
         }
-        withContext(Dispatchers.Main) { entries = refreshed }
+        val wall = loadInstalledWallCovers(context, refreshed)
+        withContext(Dispatchers.Main) { entries = refreshed; covers = wall }
     }
     // The XMB's Game Details renames a game's shortcut files; its Home entry follows them.
     fun hubRenamed(container: Container, oldBase: String, newBase: String) = queueStore {
@@ -1275,6 +1359,7 @@ private fun DeckHome(
             emptyMap()
         }
     }
+    var steamSettingsOpen by remember { mutableStateOf(false) }
     val openStoreNow by rememberUpdatedState(onOpenStore)
     val openSocialNow by rememberUpdatedState(onOpenSocial)
     val cards = remember(fullXmb, showStores, storesSignedIn) {
@@ -1294,11 +1379,15 @@ private fun DeckHome(
                     ) { openStoreNow(screen) },
                 )
             }
-            if (fullXmb && showStores) add(
-                DeckHomeCard("Steam Client", "Valve's full Steam client",
-                    Icons.Filled.Tv, deckStoreBrand(Screen.SteamClient), logo = deckStoreLogo(Screen.SteamClient)) {
+            add(
+                DeckHomeCard("Access CronosDeck", "Open Steam Big Picture", Icons.Filled.Tv,
+                    listOf(Color(0xFF1A9FFF), Color(0xFF0B4FB3)), logo = deckStoreLogo(Screen.SteamClient)) {
                     openStoreNow(Screen.SteamClient)
                 },
+            )
+            add(
+                DeckHomeCard("Steam settings", "Resolution and offline mode", Icons.Filled.Settings,
+                    listOf(Color(0xFF22405F), Color(0xFF122131))) { steamSettingsOpen = true },
             )
             if (fullXmb) add(
                 DeckHomeCard("Social", "Feed, configs and profile", Icons.Filled.People,
@@ -1704,6 +1793,8 @@ private fun DeckHome(
                 DeckPropertiesDialog(container = c, onDismiss = { propertiesFor = null })
             }
 
+            if (steamSettingsOpen) DeckSteamSettingsDialog(onDismiss = { steamSettingsOpen = false })
+
             if (showWrapperManager) DeckWrapperManagerDialog(onDismiss = { showWrapperManager = false })
 
             if (xmbNested) {
@@ -1891,6 +1982,7 @@ private fun DeckHome(
                                                 } else {
                                                     val list = entries.orEmpty() + added
                                                     entries = list
+                                                    added.bitmap?.let { covers = covers + DeckCover(added.title, hueOf(added.title), it) }
                                                     deckTabs.select(0)
                                                     selected = list.lastIndex
                                                     Toast.makeText(context, "Added \"${added.title}\" to its own Cronos container", Toast.LENGTH_SHORT).show()
@@ -1925,6 +2017,7 @@ private fun DeckHome(
                                 } else {
                                     val list = entries.orEmpty() + added
                                     entries = list
+                                    added.bitmap?.let { covers = covers + DeckCover(added.title, hueOf(added.title), it) }
                                     deckTabs.select(0)
                                     selected = list.lastIndex
                                     Toast.makeText(context, "Added \"${added.title}\"", Toast.LENGTH_SHORT).show()

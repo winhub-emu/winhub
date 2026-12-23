@@ -8,9 +8,21 @@ exec >>"${BLSTEAM_SESSION_LOG:-/root/steamclient-session.log}" 2>&1
 echo "== STEP $(date -u +%H:%M:%S) steam client session starting"
 rm -f /tmp/.X77-lock /tmp/.X11-unix/X77
 mkdir -p /tmp/.X11-unix
+res="${BLSTEAM_RES:-1280x800}"
+echo "$res" | grep -Eq '^[0-9]{3,4}x[0-9]{3,4}$' || res=1280x800
+# Offline mode is Steam's own registry switch (best effort; absent registry is left to Steam).
+offline="${BLSTEAM_OFFLINE:-0}"
+for reg in "$steam_root/registry.vdf" /root/.steam/registry.vdf; do
+  [ -f "$reg" ] || continue
+  if grep -q '"OfflineMode"' "$reg"; then
+    sed -i "s/\"OfflineMode\"[[:space:]]*\"[^\"]*\"/\"OfflineMode\"\t\t\"$offline\"/" "$reg"
+  else
+    sed -i "0,/\"Steam\"[[:space:]]*{/s//\"Steam\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"OfflineMode\"\t\t\"$offline\"/" "$reg"
+  fi
+done
 # The bridge library is preloaded here too: it turns the lock file's hard link, which Android app
 # storage refuses, into a rename.
-LD_PRELOAD=/usr/local/lib/libblsteamhook.so Xvfb :77 -screen 0 1280x800x24 -nolisten tcp -ac &
+LD_PRELOAD=/usr/local/lib/libblsteamhook.so Xvfb :77 -screen 0 ${res}x24 -nolisten tcp -ac &
 for _ in $(seq 100); do [ -S /tmp/.X11-unix/X77 ] && break; sleep 0.1; done
 [ -S /tmp/.X11-unix/X77 ] || echo "== WARN display did not come up"
 export DISPLAY=:77 STEAM_RUNTIME=1 STEAM_STEAMRT_RECURSION_GUARD=1

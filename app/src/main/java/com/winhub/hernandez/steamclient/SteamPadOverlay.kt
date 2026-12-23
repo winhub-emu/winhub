@@ -25,6 +25,7 @@ class SteamPadOverlay(
         /** Trackpad actions for [onMouse]. */
         const val MOUSE_MOVE = 0
         const val MOUSE_CLICK = 1
+        const val MOUSE_SCROLL = 2
     }
 
     private class Btn(val id: Int, val label: String, val x: Float, val y: Float, val r: Float)
@@ -41,6 +42,10 @@ class SteamPadOverlay(
     private val trackRect = RectF()
     private var unit = 1f
     private var trackId = -1
+    private var scrollId = -1
+    private var scrolling = false
+    private var scrollX = 0f
+    private var scrollY = 0f
     private var lastX = 0f
     private var lastY = 0f
     private var downX = 0f
@@ -116,6 +121,18 @@ class SteamPadOverlay(
                     invalidate()
                     return true
                 }
+                // A second finger on the trackpad turns the gesture into scroll (and cancels the tap).
+                if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN && trackId != -1 && !scrolling && trackRect.contains(x, y)) {
+                    scrollId = e.getPointerId(i)
+                    scrolling = true
+                    moved = true
+                    val t = e.findPointerIndex(trackId)
+                    if (t >= 0) {
+                        scrollX = (e.getX(t) + x) / 2f
+                        scrollY = (e.getY(t) + y) / 2f
+                    }
+                    return true
+                }
                 if (trackId == -1 && trackRect.contains(x, y)) {
                     trackId = e.getPointerId(i)
                     lastX = x; lastY = y; downX = x; downY = y; moved = false
@@ -124,6 +141,18 @@ class SteamPadOverlay(
                 return e.actionMasked != MotionEvent.ACTION_DOWN
             }
             MotionEvent.ACTION_MOVE -> {
+                if (scrolling) {
+                    val a = e.findPointerIndex(trackId)
+                    val b = e.findPointerIndex(scrollId)
+                    if (a >= 0 && b >= 0) {
+                        val x = (e.getX(a) + e.getX(b)) / 2f
+                        val y = (e.getY(a) + e.getY(b)) / 2f
+                        val dx = x - scrollX; val dy = y - scrollY
+                        scrollX = x; scrollY = y
+                        if (dx != 0f || dy != 0f) onMouse(MOUSE_SCROLL, dx, dy)
+                    }
+                    return true
+                }
                 if (trackId != -1) {
                     val i = e.findPointerIndex(trackId)
                     if (i >= 0) {
@@ -138,6 +167,12 @@ class SteamPadOverlay(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val id = e.getPointerId(e.actionIndex)
+                if (scrolling) {
+                    if (id == trackId || id == scrollId) {
+                        scrolling = false; scrollId = -1; trackId = -1
+                    }
+                    return true
+                }
                 if (id == trackId) {
                     if (!moved) onMouse(MOUSE_CLICK, 0f, 0f)
                     trackId = -1
@@ -147,7 +182,7 @@ class SteamPadOverlay(
             }
             MotionEvent.ACTION_CANCEL -> {
                 held.values.forEach { onButton(it.id, false) }; held.clear()
-                trackId = -1
+                trackId = -1; scrollId = -1; scrolling = false
             }
         }
         invalidate()
@@ -157,7 +192,7 @@ class SteamPadOverlay(
     /** Lets go of everything (the overlay is being hidden). */
     fun release() {
         held.values.forEach { onButton(it.id, false) }; held.clear()
-        trackId = -1
+        trackId = -1; scrollId = -1; scrolling = false
         invalidate()
     }
 }

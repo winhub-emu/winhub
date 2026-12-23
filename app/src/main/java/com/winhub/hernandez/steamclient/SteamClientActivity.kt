@@ -168,10 +168,11 @@ class SteamClientActivity : ComponentActivity() {
 
         root.post {
             val w = root.width.coerceAtLeast(1); val h = root.height.coerceAtLeast(1)
-            val scale = minOf(w / 1280f, h / 800f)
+            val (targetW, targetH) = SteamClientSettings.dimensions(this)
+            val scale = minOf(w / targetW.toFloat(), h / targetH.toFloat())
             scalePercent = (scale * 100).toInt().coerceAtLeast(25)
             logicalW = (w * 100f / scalePercent).toInt(); logicalH = (h * 100f / scalePercent).toInt()
-            log("screen ${w}x$h scale $scalePercent% logical ${logicalW}x$logicalH external=$external")
+            log("screen ${w}x$h scale $scalePercent% logical ${logicalW}x$logicalH external=$external target=${targetW}x$targetH")
             link = SteamLink(port, { st -> onLinkState(st) }, { c, hd, p -> onFrame(c, hd, p) })
             if (external) {
                 files = SteamFiles(null, port + 1)
@@ -182,12 +183,20 @@ class SteamClientActivity : ComponentActivity() {
                     val err = SteamRuntime.prepare(this) { t -> runOnUiThread { status.text = t; setupStatus(t) } }
                     if (err != null) { runOnUiThread { hideSetup(); status.text = err; log(err) }; return@Thread }
                     try {
-                        steam = SteamRuntime.start(this, port) { t -> log(t) }
+                        steam = SteamRuntime.start(
+                            this,
+                            port,
+                            resolution = SteamClientSettings.resolution(this),
+                            offline = SteamClientSettings.offline(this),
+                        ) { t -> log(t) }
                     } catch (e: Exception) {
-                        runOnUiThread { hideSetup(); status.text = "Steam could not be started: ${e.message}"; log("start failed: $e") }
+                        runOnUiThread { hideSetup(); hideBootAnimation(); status.text = "Steam could not be started: ${e.message}"; log("start failed: $e") }
                         return@Thread
                     }
-                    runOnUiThread { status.text = "Starting Steam…"; setupStatus("Starting Steam…"); startedAt = System.currentTimeMillis(); link.start(); pollStatus() }
+                    runOnUiThread {
+                        status.text = "Starting Steam…"; setupStatus("Starting Steam…")
+                        startedAt = System.currentTimeMillis(); showBootAnimation(); link.start(); pollStatus()
+                    }
                 }, "blsteam-prepare").start()
             }
         }
@@ -204,7 +213,7 @@ class SteamClientActivity : ComponentActivity() {
     private fun pollStatus() {
         if (isFinishing || isDestroyed || glueReady) return
         val p = steam
-        if (p != null && !p.isAlive) { hideSetup(); status.text = "Steam stopped (" + (SteamRuntime.lastStep(this) ?: "no details") + ")."; failedStart(); return }
+        if (p != null && !p.isAlive) { hideSetup(); hideBootAnimation(); status.text = "Steam stopped (" + (SteamRuntime.lastStep(this) ?: "no details") + ")."; failedStart(); return }
         if (p != null && startedAt > 0 && System.currentTimeMillis() - startedAt > START_WAIT_MS) failedStart()
         if (!linkUp) SteamRuntime.lastStep(this)?.let { status.text = it.replaceFirstChar { c -> c.uppercase() } + "…"; if (setupStep >= 3) setupStatus(status.text.toString()) }
         root.postDelayed({ pollStatus() }, 1000)
@@ -407,7 +416,11 @@ class SteamClientActivity : ComponentActivity() {
             }
             v.layoutParams = lp
         }
-        if (st.has("visible")) v.visibility = if (st.optBoolean("visible")) View.VISIBLE else View.INVISIBLE
+        if (st.has("visible")) {
+            val vis = st.optBoolean("visible")
+            v.visibility = if (vis) View.VISIBLE else View.INVISIBLE
+            if (vis && bootOverlay != null) root.postDelayed({ hideBootAnimation() }, 2200L)
+        }
         if (st.optBoolean("front")) { st.remove("front"); v.bringToFront() }
         if (v.visibility == View.VISIBLE) focusFront()
     }
@@ -511,6 +524,8 @@ class SteamClientActivity : ComponentActivity() {
                 if (!external && !startJudged) { startJudged = true; val g = SteamRuntime.guestRoot(this); Thread { SteamInstaller.confirmStarted(g) }.start() }
                 status.visibility = View.GONE
                 hideSetup()
+                // Fallback: if Steam never shows its Big Picture window, don't sit on the boot animation.
+                if (bootOverlay != null) root.postDelayed({ hideBootAnimation() }, 30_000L)
                 updatePad()
                 updateBubble()
                 for (i in methodsInBoot until methods.size) methods[i].let { toGlue(CMD_JS_REGISTER_METHOD, it.first, PbWriter().u(1, it.first.toLong()).s(2, it.second).u(3, it.third.toLong()).done()) }
@@ -840,6 +855,45 @@ class SteamClientActivity : ComponentActivity() {
 
     // ---- WinHub's loading screen for the setup ----
 
+    private var bootOverlay: WebView? = null
+
+    /**
+     * CronosDeck's boot animation, laid over Steam's own Big Picture startup screen until the
+     * client's window is up (or the fallback timeout in glue "ready" fires).
+     */
+    private fun showBootAnimation() {
+        if (external || bootOverlay != null || isFinishing || isDestroyed) return
+        val w = WebView(this)
+        w.settings.apply {
+            javaScriptEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            useWideViewPort = false
+            loadWithOverviewMode = false
+            setSupportZoom(false)
+            builtInZoomControls = false
+            domStorageEnabled = false
+        }
+        w.setBackgroundColor(Color.BLACK)
+        w.isVerticalScrollBarEnabled = false
+        w.isHorizontalScrollBarEnabled = false
+        w.overScrollMode = View.OVER_SCROLL_NEVER
+        w.isFocusable = false
+        w.isFocusableInTouchMode = false
+        w.webViewClient = WebViewClient()
+        w.webChromeClient = WebChromeClient()
+        w.loadUrl("file:///android_asset/steamclient/cronos_boot.html")
+        (window.decorView as ViewGroup).addView(w, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        bootOverlay = w
+    }
+
+    private fun hideBootAnimation() {
+        val w = bootOverlay ?: return
+        bootOverlay = null
+        (w.parent as? ViewGroup)?.removeView(w)
+        w.stopLoading()
+        w.destroy()
+    }
+
     private fun attachLoadingScreen() {
         if (external) return
         val v = androidx.compose.ui.platform.ComposeView(this).apply {
@@ -1087,6 +1141,14 @@ class SteamClientActivity : ComponentActivity() {
         val web = frontWeb() ?: return
         val w = web.width.coerceAtLeast(1); val h = web.height.coerceAtLeast(1)
         if (!mouseInit) { mouseX = w * 0.5f; mouseY = h * 0.5f; mouseInit = true }
+        if (action == SteamPadOverlay.MOUSE_SCROLL) {
+            if (!web.hasFocus()) web.requestFocus()
+            val k = resources.displayMetrics.density * 8f
+            web.dispatchGenericMotionEvent(
+                mouseEvent(android.view.MotionEvent.ACTION_SCROLL, 0, vscroll = dy / k, hscroll = dx / k),
+            )
+            return
+        }
         mouseX = (mouseX + dx).coerceIn(0f, (w - 1).toFloat())
         mouseY = (mouseY + dy).coerceIn(0f, (h - 1).toFloat())
         if (action == SteamPadOverlay.MOUSE_MOVE) {
@@ -1099,7 +1161,7 @@ class SteamClientActivity : ComponentActivity() {
         }
     }
 
-    private fun mouseEvent(action: Int, buttonState: Int): android.view.MotionEvent {
+    private fun mouseEvent(action: Int, buttonState: Int, vscroll: Float = 0f, hscroll: Float = 0f): android.view.MotionEvent {
         val t = android.os.SystemClock.uptimeMillis()
         val props = arrayOf(android.view.MotionEvent.PointerProperties().apply {
             id = 0
@@ -1109,6 +1171,8 @@ class SteamClientActivity : ComponentActivity() {
             x = mouseX; y = mouseY
             pressure = if (action == android.view.MotionEvent.ACTION_DOWN) 1f else 0f
             size = 1f
+            setAxisValue(android.view.MotionEvent.AXIS_VSCROLL, vscroll)
+            setAxisValue(android.view.MotionEvent.AXIS_HSCROLL, hscroll)
         })
         return android.view.MotionEvent.obtain(t, t, action, 1, props, coords, 0, buttonState, 1f, 1f, 0, 0,
             android.view.InputDevice.SOURCE_MOUSE, 0, 0)
@@ -1257,6 +1321,7 @@ class SteamClientActivity : ComponentActivity() {
     override fun onDestroy() {
         backHint?.cancel(); backHint = null
         hideSetup()
+        hideBootAnimation()
         try { (getSystemService(INPUT_SERVICE) as android.hardware.input.InputManager).unregisterInputDeviceListener(padListener) } catch (_: Exception) {}
         device.stop()
         closeSteam()

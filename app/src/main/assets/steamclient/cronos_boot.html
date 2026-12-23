@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CronosDeck boot</title>
+<meta name="cronosdeck" content="boot">
+<meta name="claude:search" content="Full-screen 16:9 boot animation for CronosDeck on black. The bottom half of a white C drops in, a blue circle drops into it, the top half lands on top and the logo locks with a pulse and chime. No controls. Sound starts on the first click or key. Resembles a game console startup movie.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:dark;--bg:#000;--hint:#5d6770}
+:root[data-theme="light"]{--bg:#EDF3F8;--hint:#7a8794;color-scheme:light}
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block;aspect-ratio:16/9;width:min(100vw,177.7778vh);height:auto}
+#hint{position:fixed;left:0;right:0;bottom:max(18px,env(safe-area-inset-bottom,0px));text-align:center;font:13px system-ui,sans-serif;color:var(--hint);letter-spacing:.04em}
+#hint[hidden]{display:none}
+</style>
+</head>
+<body>
+<canvas id="cv" width="1920" height="1080" aria-label="CronosDeck logo animation"></canvas>
+<script>
+(()=>{
+const G=7000,DUR=4,LOOP=5,TL=1.9,SW=1.97,light=new URLSearchParams(location.search).get('theme')==='light';
+if(light)document.documentElement.setAttribute('data-theme','light');
+function drop(t0,h0,e,minV){
+ const segs=[],imp=[];let t=t0,tau=Math.sqrt(2*h0/G);
+ segs.push({ts:t,te:t+tau,h0,vu:0});t+=tau;let v=G*tau;imp.push({t,v});
+ for(;;){const vu=e*v;if(vu<minV)break;const d=2*vu/G;segs.push({ts:t,te:t+d,h0:0,vu});t+=d;v=vu;imp.push({t,v})}
+ return{imp,
+  h(tt){if(tt<=t0)return h0;for(const s of segs)if(tt<s.te){const u=tt-s.ts;return Math.max(0,s.h0+s.vu*u-.5*G*u*u)}return 0},
+  sq(tt){let q=0;for(const i of imp){const u=tt-i.t;if(u>0&&u<.3)q=Math.max(q,Math.exp(-u*15)*Math.cos(u*36)*Math.min(1,i.v/2600)*.4)}return q}};
+}
+const BT=drop(.15,520,.3,380),DT=drop(.7,420,.25,300),TP=drop(1.3,520,.2,380);
+const TOP=new Path2D('M163.8 50.1A81 81 0 0 0 19 100'),BOT=new Path2D('M19 100A81 81 0 0 0 163.8 149.9'),ALL=new Path2D('M163.8 50.1A81 81 0 0 0 19 100A81 81 0 0 0 163.8 149.9');
+const cv=document.getElementById('cv'),c=cv.getContext('2d',{alpha:false,desynchronized:true}),W=1920,H=1080,px=H/460;
+function draw(t){
+ c.setTransform(1,0,0,1,0,0);
+ if(light){const g=c.createRadialGradient(W/2,H*.47,0,W/2,H*.47,Math.hypot(W,H)*.6);g.addColorStop(0,'#EDF3F8');g.addColorStop(1,'#B6C7D6');c.fillStyle=g}else c.fillStyle='#000';
+ c.fillRect(0,0,W,H);
+ const s=t-TL,k=s>0?1+.05*Math.exp(-7*s)*Math.sin(22*s):1;
+ const place=(dy,ay,q)=>{c.setTransform(px,0,0,px,W/2-100*px,H/2-100*px);c.translate(100,100);c.scale(k,k);c.translate(-100,-100);c.translate(0,-dy);c.translate(100,ay);c.scale(1+.5*q,1-q);c.translate(-100,-ay)};
+ if(s>0&&s<1.2){
+  c.setTransform(px,0,0,px,W/2-100*px,H/2-100*px);
+  if(!light){const ga=.35*Math.exp(-s/.3),g=c.createRadialGradient(100,100,38,100,100,130);g.addColorStop(0,`rgba(26,159,255,${ga})`);g.addColorStop(1,'rgba(26,159,255,0)');c.fillStyle=g;c.beginPath();c.arc(100,100,130,0,7);c.fill()}
+  if(s<.9){const p=s/.9,e=1-Math.pow(1-p,3);c.strokeStyle=`rgba(26,159,255,${.7*(1-p)*(1-p)})`;c.lineWidth=3.5*(1-.6*p);c.beginPath();c.arc(100,100,44+110*e,0,7);c.stroke()}
+ }
+ c.strokeStyle=light?'#1b1b1b':'#fff';c.lineWidth=38;c.lineCap='butt';
+ if(t>=SW){place(0,100,0);c.stroke(ALL)}
+ else{place(BT.h(t),200,BT.sq(t));c.stroke(BOT);place(TP.h(t),100,TP.sq(t));c.stroke(TOP)}
+ place(DT.h(t),142,DT.sq(t));c.fillStyle='#1A9FFF';c.beginPath();c.arc(100,100,42,0,7);c.fill();
+ c.setTransform(1,0,0,1,0,0);
+}
+window.DD={DUR,draw};
+const EV=[];
+BT.imp.forEach(i=>EV.push([i.t,220,i.v]));DT.imp.forEach(i=>EV.push([i.t,293.66,i.v]));TP.imp.forEach(i=>EV.push([i.t,369.99,i.v]));
+[293.66,369.99,440,587.33].forEach(f=>EV.push([TL,f,2800]));
+let ac=null,master=null,t0=0,raf=0;
+function tone(when,f,v){
+ const a=Math.min(1,v/2600),o=ac.createOscillator(),o2=ac.createOscillator(),th=ac.createOscillator(),g1=ac.createGain(),g2=ac.createGain(),g3=ac.createGain();
+ o.frequency.value=f;o2.type='triangle';o2.frequency.value=f*2;th.frequency.setValueAtTime(110,when);th.frequency.exponentialRampToValueAtTime(48,when+.12);
+ g1.gain.setValueAtTime(0,when);g1.gain.linearRampToValueAtTime(.3*a,when+.006);g1.gain.exponentialRampToValueAtTime(.0001,when+.9);
+ g2.gain.setValueAtTime(0,when);g2.gain.linearRampToValueAtTime(.07*a,when+.004);g2.gain.exponentialRampToValueAtTime(.0001,when+.3);
+ g3.gain.setValueAtTime(0,when);g3.gain.linearRampToValueAtTime(.4*a,when+.004);g3.gain.exponentialRampToValueAtTime(.0001,when+.16);
+ o.connect(g1).connect(master);o2.connect(g2).connect(master);th.connect(g3).connect(master);
+ [o,o2,th].forEach(x=>{x.start(when);x.stop(when+1)});
+}
+function play(){
+ cancelAnimationFrame(raf);
+ if(master){try{master.gain.value=0;master.disconnect()}catch(e){}master=null}
+ let lead=0;
+ if(ac&&ac.state==='running'){master=ac.createGain();master.gain.value=.9;master.connect(ac.destination);lead=.1;const n=ac.currentTime+lead;EV.forEach(e=>tone(n+e[0],e[1],e[2]))}
+ t0=performance.now()+lead*1000;
+ const loop=now=>{const e=(now-t0)/1000;if(e>=LOOP){play();return}draw(Math.max(0,Math.min(DUR,e)));raf=requestAnimationFrame(loop)};
+ raf=requestAnimationFrame(loop);
+}
+try{ac=new(window.AudioContext||window.webkitAudioContext)();ac.resume().catch(()=>{})}catch(e){ac=null}
+['pointerdown','keydown','touchstart'].forEach(ev=>addEventListener(ev,()=>{if(ac&&ac.state!=='running')ac.resume().catch(()=>{})}));
+play();
+})();
+</script>
+</body>
+</html>
