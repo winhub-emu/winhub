@@ -1048,32 +1048,38 @@ class SteamClientActivity : ComponentActivity() {
     }
 
     private fun attachMenu() {
-        // Build the callbacks outside setContent: Kotlin 2.0.21 miscompiles a nested lambda
-        // referencing this@SteamClientActivity inside a composable lambda.
+        // Keep every lambda and state in local vals: Kotlin 2.0.21 crashes if the setContent
+        // composable lambda captures this Activity more than once.
+        val visibleState = menuVisible
+        val touchState = touchControls
         val onTouchControls: (Boolean) -> Unit = { on ->
-            touchControls.value = on
+            touchState.value = on
             androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
                 .edit().putBoolean("steam_client_touch_controls", on).apply()
             updatePad()
         }
+        val onSteamMenu: () -> Unit = { sendSys(0) }
+        val onQuickAccess: () -> Unit = { sendSys(1) }
         val onMinimize: () -> Unit = {
             startActivity(Intent(this, com.winhub.hernandez.MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         }
+        val onExit: () -> Unit = { bubbleActions.exitSteam() }
+        val onDismiss: () -> Unit = { hideMenu() }
         val v = androidx.compose.ui.platform.ComposeView(this).apply {
             visibility = View.GONE
             isFocusable = true
             isFocusableInTouchMode = true
         }
         v.setContent {
-            if (menuVisible.value) SteamClientMenu(
-                touchControls = touchControls.value,
+            if (visibleState.value) SteamClientMenu(
+                touchControls = touchState.value,
                 onTouchControls = onTouchControls,
-                onSteamMenu = { sendSys(0) },
-                onQuickAccess = { sendSys(1) },
+                onSteamMenu = onSteamMenu,
+                onQuickAccess = onQuickAccess,
                 onMinimize = onMinimize,
-                onExit = { bubbleActions.exitSteam() },
-                onDismiss = { hideMenu() },
+                onExit = onExit,
+                onDismiss = onDismiss,
             )
         }
         v.translationZ = 2000f
