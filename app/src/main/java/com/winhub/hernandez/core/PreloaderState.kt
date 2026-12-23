@@ -109,6 +109,11 @@ object PreloaderState {
         _ui.value = PreloaderUi(title = "", tailLabel = title ?: "", phase = Phase.GUEST, centered = true)
     }
 
+    /** Beginning of the Steam client setup: three setup steps until Steam's page shows. */
+    @JvmStatic fun showSteamSetup() {
+        _ui.value = PreloaderUi(title = "Steam", stepTotal = 3)
+    }
+
     /** Advance the determinate bar to [index]/stepTotal with [label]. */
     @JvmStatic fun step(index: Int, label: String) {
         val cur = _ui.value ?: PreloaderUi(title = "")

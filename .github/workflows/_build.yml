@@ -457,6 +457,34 @@ jobs:
           -o app/src/main/assets/xbox/bxsaveup.exe app/src/main/cpp/xbox-saveup/bxsaveup.c
         ls -l app/src/main/assets/xbox/bxsaveup.exe
 
+    # --- Steam client runtime assets (assets/linuxfs) ---------------------------------------------
+    # The in-app Steam client screen (steamclient/SteamRuntime) copies these out of the APK on
+    # start: the bridge library loaded into Valve's Linux Steam, the session shim, the OpenGL
+    # stand-in, the hidden X display and the start script. Built from source here so they cannot drift.
+    - name: Stage Steam client runtime assets
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq gcc-aarch64-linux-gnu >/dev/null
+        D=app/src/main/assets/linuxfs
+        mkdir -p "$D"
+        aarch64-linux-gnu-gcc -shared -fPIC -O2 -Wall -pthread \
+          -o "$D/libblsession.so" tools/linuxfs/preload/*.c -ldl
+        aarch64-linux-gnu-strip --strip-unneeded "$D/libblsession.so"
+        aarch64-linux-gnu-gcc -shared -fPIC -O2 -Wall -pthread \
+          -o "$D/libblsteamhook.so" native/steamclient/hook/blsteamhook.c -ldl
+        aarch64-linux-gnu-strip --strip-unneeded "$D/libblsteamhook.so"
+        sh native/steamclient/glstub/build.sh aarch64-linux-gnu-gcc "$D/libGL.so.1"
+        aarch64-linux-gnu-strip --strip-unneeded "$D/libGL.so.1"
+        install -Dm755 tools/linuxfs/prebuilt/xvfb/Xvfb "$D/usr/bin/Xvfb"
+        install -Dm644 tools/linuxfs/overlay/usr/local/bin/winhub-steamclient "$D/usr/local/bin/winhub-steamclient"
+        test -s "$D/libblsession.so"
+        test -s "$D/libblsteamhook.so"
+        test -s "$D/libGL.so.1"
+        test -s "$D/usr/bin/Xvfb"
+        test -s "$D/usr/local/bin/winhub-steamclient"
+        ls -l "$D" "$D/usr/bin" "$D/usr/local/bin"
+
     - name: Restore Galaxy Performance SDK jar (optional, from secret)
       # Decodes the proprietary Samsung jar from the encrypted secret into the git-ignored
       # drop-point so app/build.gradle bundles it. No secret => no jar => feature dormant.

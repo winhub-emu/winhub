@@ -160,7 +160,8 @@ cp -a "$here/overlay/." rootfs/
 # The app carries the same scripts and refreshes them into an installed rootfs at every session
 # start, so a build and the rootfs it boots never disagree about them (the rootfs cannot be
 # written from outside the app, and the device may never take a new runtime image).
-for script in "$here"/overlay/usr/local/bin/bannerlator-*; do
+for script in "$here"/overlay/usr/local/bin/*; do
+  [ -f "$script" ] || continue
   install -Dm644 "$script" "$here/../../app/src/main/assets/linuxfs/usr/local/bin/$(basename "$script")"
 done
 # Preloaded into every session process: what the kernel or the app sandbox withholds, answered

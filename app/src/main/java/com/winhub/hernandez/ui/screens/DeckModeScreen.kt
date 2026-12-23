@@ -145,6 +145,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -344,8 +345,11 @@ private fun DeckModeBody() {
         deckSections().filter { !fullXmb || (it.key != "stores" && it.key != "social_hub") }
     }
     val openStore: (Screen) -> Unit = { target ->
-        // The XMB store style is a full-screen Activity of its own; the Deck style opens inside the shell.
-        if (!(StoreStyle.isXmb(context) && launchStoreActivity(context, target))) {
+        // The Steam client is a full-screen Activity of its own in every style.
+        if (target == Screen.SteamClient) {
+            context.startActivity(Intent(context, com.winhub.hernandez.steamclient.SteamClientActivity::class.java))
+        } else if (!(StoreStyle.isXmb(context) && launchStoreActivity(context, target))) {
+            // The XMB store style is a full-screen Activity of its own; the Deck style opens inside the shell.
             storeTarget = target; section = "stores"; deckDetail = null
         }
     }
@@ -1290,6 +1294,12 @@ private fun DeckHome(
                     ) { openStoreNow(screen) },
                 )
             }
+            if (fullXmb && showStores) add(
+                DeckHomeCard("Steam Client", "Valve's full Steam client",
+                    Icons.Filled.Tv, deckStoreBrand(Screen.SteamClient), logo = deckStoreLogo(Screen.SteamClient)) {
+                    openStoreNow(Screen.SteamClient)
+                },
+            )
             if (fullXmb) add(
                 DeckHomeCard("Social", "Feed, configs and profile", Icons.Filled.People,
                     listOf(Color(0xFF134E4A), Color(0xFF0A2B29))) { openSocialNow() },

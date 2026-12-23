@@ -187,6 +187,7 @@ class MainActivity : AppCompatActivity() {
         if (!winlatorDir.exists()) winlatorDir.mkdirs()
 
         containerManager = ContainerManager(this)
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
 
         // Deck-only build: the legacy phone UI is retired. Every launch lands in Deck Mode, and
         // relaunch intents aimed at the old screens are ignored so two shells never stack up.
@@ -208,6 +209,11 @@ class MainActivity : AppCompatActivity() {
         }
         // If willInstall == true: permissions are requested after user taps Proceed
 
+        // A game started from the Steam screen was closed: go back to the Steam screen once.
+        if (savedInstanceState == null && prefs.getBoolean(com.winhub.hernandez.steamclient.SteamClientActivity.PREF_RETURN, false)) {
+            prefs.edit().remove(com.winhub.hernandez.steamclient.SteamClientActivity.PREF_RETURN).apply()
+            if (!willInstall) launchStore(Screen.SteamClient)
+        }
         // First-run/install decision is made; let the OS splash hand off to the Compose UI.
         contentReady = true
 
@@ -328,9 +334,13 @@ class MainActivity : AppCompatActivity() {
             Screen.Amazon -> AmazonMainActivity::class.java
             Screen.Xbox   -> XboxMainActivity::class.java
             Screen.Steam  -> SteamMainActivity::class.java
+            Screen.SteamClient -> com.winhub.hernandez.steamclient.SteamClientActivity::class.java
             else          -> return
         }
-        startActivity(Intent(this, cls))
+        // The Steam screen may still be open behind this one (its bubble's "back to the app"): bring it forward.
+        val intent = Intent(this, cls)
+        if (screen == Screen.SteamClient) intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        startActivity(intent)
     }
 
     override fun onRequestPermissionsResult(

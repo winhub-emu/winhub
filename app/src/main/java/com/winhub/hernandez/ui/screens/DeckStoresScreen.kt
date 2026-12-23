@@ -155,7 +155,7 @@ private val deckStores = listOf(
 
 /** Each store's logo and the brand colours it sits on in the picker tiles. */
 internal fun deckStoreLogo(screen: Screen): Int = when (screen) {
-    Screen.Steam -> R.drawable.store_logo_steam
+    Screen.Steam, Screen.SteamClient -> R.drawable.store_logo_steam
     Screen.Epic -> R.drawable.store_logo_epic
     Screen.Gog -> R.drawable.store_logo_gog
     Screen.Xbox -> R.drawable.store_logo_xbox
@@ -163,7 +163,7 @@ internal fun deckStoreLogo(screen: Screen): Int = when (screen) {
 }
 
 internal fun deckStoreBrand(screen: Screen): List<Color> = when (screen) {
-    Screen.Steam -> listOf(Color(0xFF1B2838), Color(0xFF171A21))
+    Screen.Steam, Screen.SteamClient -> listOf(Color(0xFF1B2838), Color(0xFF171A21))
     Screen.Epic -> listOf(Color(0xFF202020), Color(0xFF121212))
     Screen.Gog -> listOf(Color(0xFF5C2D91), Color(0xFF3B1C60))
     Screen.Xbox -> listOf(Color(0xFF107C10), Color(0xFF0B5A0B))
@@ -173,6 +173,7 @@ internal fun deckStoreBrand(screen: Screen): List<Color> = when (screen) {
 /** The full-screen store Activity of [screen] (what the XMB store style opens); null for a screen that is not a store. */
 internal fun storeActivityClass(screen: Screen): Class<*>? = when (screen) {
     Screen.Steam -> com.winhub.hernandez.store.SteamMainActivity::class.java
+    Screen.SteamClient -> com.winhub.hernandez.steamclient.SteamClientActivity::class.java
     Screen.Epic -> com.winhub.hernandez.store.EpicMainActivity::class.java
     Screen.Gog -> com.winhub.hernandez.store.GogMainActivity::class.java
     Screen.Amazon -> com.winhub.hernandez.store.AmazonMainActivity::class.java

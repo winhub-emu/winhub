@@ -41,6 +41,7 @@ private class PortraitStore(val name: String, val blurb: String, val screen: Scr
 
 private val portraitStores = listOf(
     PortraitStore("Steam", "Your Steam library", Screen.Steam, SteamMainActivity::class.java),
+    PortraitStore("Steam Client", "Valve's full Steam client", Screen.SteamClient, com.winhub.hernandez.steamclient.SteamClientActivity::class.java),
     PortraitStore("Epic Games", "Library and free games", Screen.Epic, EpicMainActivity::class.java),
     PortraitStore("GOG", "DRM-free games", Screen.Gog, GogMainActivity::class.java),
     PortraitStore("Xbox", "Game Pass and PC games", Screen.Xbox, XboxMainActivity::class.java),

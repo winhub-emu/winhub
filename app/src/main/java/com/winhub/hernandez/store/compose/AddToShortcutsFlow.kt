@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import com.winhub.hernandez.ui.screens.OutlinedAlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -65,10 +66,14 @@ fun ContainerPickerDialog(
     onSelected: (Container) -> Unit,
     /** An optional per-container note under its subtitle (e.g. the Xbox store's Proton advice); null = none. */
     note: (Container) -> String? = { null },
+    /** Optional custom title; null keeps the standard "Add game to container" wording. */
+    title: String? = null,
+    /** Draw a divider between rows. */
+    dividers: Boolean = false,
 ) {
     OutlinedAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add \"$gameName\" to container") },
+        title = { Text(title ?: "Add \"$gameName\" to container") },
         text = {
             if (containers.isEmpty()) {
                 Text(
@@ -78,7 +83,10 @@ fun ContainerPickerDialog(
                 )
             } else {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    containers.forEach { container ->
+                    containers.forEachIndexed { index, container ->
+                        if (dividers && index > 0) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
                         // Same name + wineVersion · resolution subtitle as ContainerItem.
                         val name = container.name?.takeIf { it.isNotEmpty() }
                             ?: "Container ${container.id}"

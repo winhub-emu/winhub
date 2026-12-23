@@ -37,6 +37,8 @@ import com.winhub.hernandez.XServerDisplayActivity;
 public class GameSessionForegroundService extends Service {
     private static final String TAG = "GameSessionFgService";
     private static final String EXTRA_LABEL = "session_label";
+    /** The label of the running session, or empty/null when none (read by the Steam client overlay). */
+    public static volatile String activeLabel;
 
     /** Intent that starts the session-keepalive service. {@code label} = the game/shortcut name (nullable). */
     public static Intent createIntent(Context context, @Nullable String label) {
@@ -48,6 +50,7 @@ public class GameSessionForegroundService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String label = intent != null ? intent.getStringExtra(EXTRA_LABEL) : null;
+        activeLabel = label != null ? label : "";
         createChannel();
         Notification notification = buildNotification(label);
         // The typed startForeground overload (with the declared foregroundServiceType) exists since
@@ -123,6 +126,7 @@ public class GameSessionForegroundService extends Service {
 
     @Override
     public void onDestroy() {
+        activeLabel = null;
         // Nothing to release here: the foreground notification is auto-removed when the service
         // stops, and wine teardown is owned by XServerDisplayActivity.exit() (in-app exit) and
         // onTaskRemoved() (recents-swipe). An extra sweep here would be unsafe — the system may

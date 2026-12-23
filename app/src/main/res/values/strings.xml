@@ -2760,4 +2760,5 @@ trying for speed, <b>notemplates</b> if you get driver crashes.
     <string name="ubisoft_download_failed_invalid">What Ubisoft\'s server sent isn\'t a Windows program, so it was thrown away. Try again later, or launch anyway.</string>
     <string name="ubisoft_download_failed_space">Not enough free storage for the Ubisoft Connect installer (it needs about %1$d MB free). Free some space and try again, or launch anyway.</string>
     <string name="ubisoft_download_failed_io">Couldn\'t save the Ubisoft Connect installer on this device. Try again, or launch anyway.</string>
+    <string name="steam_lib_internal_label">Internal</string>
 </resources>

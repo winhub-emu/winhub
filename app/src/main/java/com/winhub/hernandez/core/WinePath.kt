@@ -18,6 +18,17 @@ object WinePath {
     private const val TAG = "WinePath"
 
     /**
+     * Maps [path] to a Windows path only when an existing drive (or C:) already covers it; null
+     * when no drive is mapped, so callers never add drives as a side effect.
+     */
+    fun windowsPathIfMapped(container: Container, path: String): String? {
+        val driveC = File(container.getRootDir(), ".wine/drive_c").absolutePath.trimEnd('/')
+        if (path == driveC || path.startsWith("$driveC/")) return "C:\\" + relativeTo(driveC, path)
+        val (letter, mountPath) = bestDriveMatch(container, path) ?: return null
+        return "$letter:\\" + relativeTo(mountPath, path)
+    }
+
+    /**
      * Builds a Wine-side Windows path (e.g. `F:\Games\foo.exe`) for [path] using
      * [container]'s drive map. Paths inside the container's own prefix resolve to `C:`. If no
      * existing drive contains the path, a new letter is allocated for the whole storage volume
