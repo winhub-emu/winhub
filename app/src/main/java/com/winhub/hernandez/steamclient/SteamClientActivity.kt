@@ -139,6 +139,9 @@ class SteamClientActivity : ComponentActivity() {
             topMargin = (180 * resources.displayMetrics.density).toInt()
         })
         setContentView(root)
+        touchControls.value = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+            .getBoolean("steam_client_touch_controls", true)
+        attachMenu()
         attachLoadingScreen()
         try { (getSystemService(INPUT_SERVICE) as android.hardware.input.InputManager).registerInputDeviceListener(padListener, null) } catch (_: Exception) {}
         device.start()
@@ -980,7 +983,66 @@ class SteamClientActivity : ComponentActivity() {
         updateBubble()
     }
 
-    // ---- touch buttons: shown while no controller is connected ----
+    // ---- in-game menu (Back) and touch controls ----
+    private var menuView: androidx.compose.ui.platform.ComposeView? = null
+    private var menuOpen = false
+    private val menuVisible = androidx.compose.runtime.mutableStateOf(false)
+    private val touchControls = androidx.compose.runtime.mutableStateOf(true)
+
+    private fun sendSys(k: Int) {
+        if (glueReady) mainWeb?.evaluateJavascript("window.__bl&&__bl.sysKey($k)", null)
+    }
+
+    private fun attachMenu() {
+        val v = androidx.compose.ui.platform.ComposeView(this).apply {
+            visibility = View.GONE
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+        v.setContent {
+            if (menuVisible.value) SteamClientMenu(
+                touchControls = touchControls.value,
+                onTouchControls = { on ->
+                    touchControls.value = on
+                    androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+                        .edit().putBoolean("steam_client_touch_controls", on).apply()
+                    updatePad()
+                },
+                onSteamMenu = { sendSys(0) },
+                onQuickAccess = { sendSys(1) },
+                onMinimize = {
+                    startActivity(Intent(this@SteamClientActivity, com.winhub.hernandez.MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                },
+                onExit = { bubbleActions.exitSteam() },
+                onDismiss = { hideMenu() },
+            )
+        }
+        v.translationZ = 2000f
+        root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        menuView = v
+    }
+
+    private fun showMenu() {
+        if (menuOpen || gameStarted || !::root.isInitialized) return
+        menuOpen = true
+        pad?.release()
+        updatePad()
+        menuVisible.value = true
+        val m = menuView ?: return
+        m.visibility = View.VISIBLE
+        m.post { if (menuOpen) m.requestFocus() }
+    }
+
+    private fun hideMenu() {
+        if (!menuOpen) return
+        menuOpen = false
+        menuVisible.value = false
+        menuView?.let { it.visibility = View.GONE; it.clearFocus() }
+        updatePad()
+    }
+
+    // ---- touch buttons: shown while no controller is connected and touch controls are on ----
     private var pad: SteamPadOverlay? = null
     private val padListener = object : android.hardware.input.InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(deviceId: Int) = updatePad()
@@ -997,23 +1059,59 @@ class SteamClientActivity : ComponentActivity() {
 
     private fun updatePad() {
         if (!::root.isInitialized || gameStarted) return
-        val want = !controllerConnected()
+        val want = touchControls.value && !controllerConnected() && !menuOpen
         var v = pad
         if (v == null) {
             if (!want) return
-            v = SteamPadOverlay(this) { id, down ->
+            v = SteamPadOverlay(this, { id, down ->
                 when (id) {
-                    SteamPadOverlay.MENU -> if (down && glueReady) mainWeb?.evaluateJavascript("window.__bl&&__bl.sysKey(0)", null)
-                    SteamPadOverlay.QUICK -> if (down && glueReady) mainWeb?.evaluateJavascript("window.__bl&&__bl.sysKey(1)", null)
+                    SteamPadOverlay.MENU -> if (down) sendSys(0)
+                    SteamPadOverlay.QUICK -> if (down) showMenu()
                     else -> sendPad(id, down)
                 }
-            }
+            }, { action, dx, dy -> padMouse(action, dx, dy) })
             v.translationZ = 1000f
             root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             pad = v
         }
-        if (!want) v.release()
+        if (!want) { v.release(); v.setCursor(-1f, -1f) }
         v.visibility = if (want && glueReady) View.VISIBLE else View.GONE
+    }
+
+    // ---- trackpad mouse for touch: moves a pointer over the Steam page and taps to click ----
+    private var mouseX = 0f
+    private var mouseY = 0f
+    private var mouseInit = false
+
+    private fun padMouse(action: Int, dx: Float, dy: Float) {
+        val web = frontWeb() ?: return
+        val w = web.width.coerceAtLeast(1); val h = web.height.coerceAtLeast(1)
+        if (!mouseInit) { mouseX = w * 0.5f; mouseY = h * 0.5f; mouseInit = true }
+        mouseX = (mouseX + dx).coerceIn(0f, (w - 1).toFloat())
+        mouseY = (mouseY + dy).coerceIn(0f, (h - 1).toFloat())
+        if (action == SteamPadOverlay.MOUSE_MOVE) {
+            web.dispatchGenericMotionEvent(mouseEvent(android.view.MotionEvent.ACTION_HOVER_MOVE, 0))
+            pad?.setCursor(mouseX, mouseY)
+        } else if (action == SteamPadOverlay.MOUSE_CLICK) {
+            if (!web.hasFocus()) web.requestFocus()
+            web.dispatchTouchEvent(mouseEvent(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.BUTTON_PRIMARY))
+            web.dispatchTouchEvent(mouseEvent(android.view.MotionEvent.ACTION_UP, 0))
+        }
+    }
+
+    private fun mouseEvent(action: Int, buttonState: Int): android.view.MotionEvent {
+        val t = android.os.SystemClock.uptimeMillis()
+        val props = arrayOf(android.view.MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = android.view.MotionEvent.TOOL_TYPE_MOUSE
+        })
+        val coords = arrayOf(android.view.MotionEvent.PointerCoords().apply {
+            x = mouseX; y = mouseY
+            pressure = if (action == android.view.MotionEvent.ACTION_DOWN) 1f else 0f
+            size = 1f
+        })
+        return android.view.MotionEvent.obtain(t, t, action, 1, props, coords, 0, buttonState, 1f, 1f, 0, 0,
+            android.view.InputDevice.SOURCE_MOUSE, 0, 0)
     }
 
     // ---- Steam's local pages -------------------------------------------------------------------
@@ -1097,8 +1195,21 @@ class SteamClientActivity : ComponentActivity() {
             source and android.view.InputDevice.SOURCE_JOYSTICK == android.view.InputDevice.SOURCE_JOYSTICK ||
             source and android.view.InputDevice.SOURCE_DPAD == android.view.InputDevice.SOURCE_DPAD
 
-    /** Controller buttons go to Steam's page as controller input; Back is its Escape (twice = leave). */
+    /** Controller buttons go to Steam's page as controller input; Back opens the in-game menu. */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (menuOpen) {
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK || event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_B) {
+                if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) hideMenu()
+                return true
+            }
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_MODE) return true
+            val menuEvent = if (event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_A) {
+                android.view.KeyEvent(event.downTime, event.eventTime, event.action,
+                    android.view.KeyEvent.KEYCODE_DPAD_CENTER, event.repeatCount, event.metaState,
+                    event.deviceId, event.scanCode, event.flags, event.source)
+            } else event
+            return super.dispatchKeyEvent(menuEvent)
+        }
         val button = padButton(event.keyCode)
         if (button >= 0 && fromPad(event.source)) {
             if (event.repeatCount == 0 && (event.action == android.view.KeyEvent.ACTION_DOWN || event.action == android.view.KeyEvent.ACTION_UP))
@@ -1112,26 +1223,17 @@ class SteamClientActivity : ComponentActivity() {
                 if (event.repeatCount == 0) modeHeld = false
                 else if (!modeHeld && event.eventTime - event.downTime >= 500) {
                     modeHeld = true
-                    mainWeb?.evaluateJavascript("window.__bl&&__bl.sysKey(1)", null)
+                    sendSys(1)
                 }
             } else if (event.action == android.view.KeyEvent.ACTION_UP && !modeHeld) {
                 // Some pads send no repeats while held, so the release time decides too.
                 val key = if (event.eventTime - event.downTime >= 500) 1 else 0
-                mainWeb?.evaluateJavascript("window.__bl&&__bl.sysKey($key)", null)
+                sendSys(key)
             }
             return true
         }
         if (event.keyCode != android.view.KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
-        if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            val now = android.os.SystemClock.uptimeMillis()
-            if (now - lastBack < 1500) { backHint?.cancel(); backHint = null; finish(); return true }
-            lastBack = now
-            backHint?.cancel()
-            backHint = android.widget.Toast.makeText(applicationContext, "Press Back twice to leave Steam", android.widget.Toast.LENGTH_SHORT).also { it.show() }
-        }
-        val web = frontWeb() ?: return true
-        if (!web.hasFocus()) web.requestFocus()
-        web.dispatchKeyEvent(android.view.KeyEvent(event.downTime, event.eventTime, event.action, android.view.KeyEvent.KEYCODE_ESCAPE, event.repeatCount, event.metaState))
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) showMenu()
         return true
     }
 
